@@ -25,6 +25,7 @@ icons/                  ícones (gerados por script, coração branco em degrad�
 tools/parse_pdf.py      extrai o plano do PDF original (rodar uma vez; o PDF NÃO vai pro repo)
 tools/encrypt.mjs       plan.json -> data/plan.enc
 tools/decrypt.mjs       data/plan.enc -> plan.json
+tools/e2e_test.py       teste ponta a ponta (Playwright) de todas as telas, nuvem simulada
 firebase.json           regras do Firestore (o site fica no GitHub Pages)
 firestore.rules         só get/create/update em progresso/{id de 40 hex}; sem list/delete
 ```
