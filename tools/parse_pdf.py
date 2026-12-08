@@ -1,6 +1,22 @@
-import sys, re, json, pdfplumber
+# Extrai o plano do PDF original para um plan.json (que NÃO vai pro repositório).
+#   python3 tools/parse_pdf.py plano.pdf plan.json
+#   PLAN_OWNER=... PLAN_AUTHOR=... python3 tools/parse_pdf.py plano.pdf plan.json   (nomes só no arquivo criptografado)
+# Depois: TREINO_KEY=... node tools/encrypt.mjs plan.json
+import os, sys, re, json, pdfplumber
 from pypdf import PdfReader
 PDF=sys.argv[1]; OUT=sys.argv[2]
+
+# Intervalos de descanso por bloco. No PDF eles são desenho (não dá pra extrair como texto),
+# então foram lidos das páginas e conferidos um a um. Uma letra por bloco, na ordem:
+#   a = 45 seg · b = 90 seg · m = 1 min · 2 = 2 min · 3 = 3 min · r = 1 a 3 min
+# Colunas: Treino A, Treino B, Treino D (o Treino C é o HIIT: 10 seg entre os exercícios).
+REST_LABEL={'a':'45 seg','b':'90 seg','m':'1 min','2':'2 min','3':'3 min','r':'1 a 3 min'}
+REST={
+ 1:'mbaba aaaaab aaaaa', 2:'mmmmm aaaaab a2222', 3:'m2222 a22222 a2222', 4:'mbaba aaaaab aaaaa',
+ 5:'m2222 ab222m a2222', 6:'m2222 a22222 a2222', 7:'m2222 a22222 a2222', 8:'m2222 ab222m a2222',
+ 9:'m3333 a22r22 a2222', 10:'m2322 a22r22 a2222', 11:'m2222 a22r22 a2222', 12:'mbaaa abarbb aabbb',
+}
+HIIT_REST=10  # segundos entre os exercícios do circuito
 pl=pdfplumber.open(PDF); rd=PdfReader(PDF)
 H=1440
 
@@ -106,8 +122,14 @@ for w in range(12):
                     if it['name'] not in seen: seen.append(it['name']); uniq.append(it)
                 rounds=len(items)//max(1,len(uniq))
                 for it in uniq: it['detail']=it['detail']+(f' · {rounds}x por volta' if rounds>1 else '')
-                vezes=re.search(r'(\d+) vezes',bl['name'])
-                out.append({'name':'Circuito HIIT','note':f'Faça a sequência sem pausa ({len(items)} x 20 seg) e repita {vezes.group(1) if vezes else 2} vezes.','items':uniq,'video':bv[0]['url'] if bv else None}); continue
+                vezes=re.search(r'(\d+) VEZES',bl['name'].upper())
+                voltas=int(vezes.group(1)) if vezes else 2
+                work=int(re.match(r'\d+',items[0]['detail']).group(0)) if items else 20
+                out.append({'name':'Circuito HIIT',
+                            'note':f'{len(items)} x {work} seg de exercício, com {HIIT_REST} seg de intervalo entre eles. Faça o circuito {voltas} vezes.',
+                            'rest':f'{HIIT_REST} seg',
+                            'hiit':{'work':work,'rest':HIIT_REST,'laps':rounds,'rounds':voltas},
+                            'items':uniq,'video':bv[0]['url'] if bv else None}); continue
             joined=' | '.join(txt)
             if 'AQUECIMENTO' in bl['name'].upper():
                 if 'FLEXIBILIDADE' in joined:
@@ -131,6 +153,10 @@ for w in range(12):
             else:
                 out.append({'name':bl['name'],'items':items,'video':bv[0]['url'] if bv else None})
                 if len(bv)>1: print('WARN',n,letter,bl['name'],len(bv),len(items),file=sys.stderr)
+        if letter!='C':
+            codes=REST[n].split()['ABD'.index(letter)]
+            assert len(codes)==len(out),(n,letter,len(codes),len(out))
+            for b,c in zip(out,codes): b['rest']=REST_LABEL[c]
         gyms.append({'id':f's{n}-treino-{letter.lower()}','type':'academia','title':f'Treino {letter}','subtitle':sub,'blocks':out})
     weeks.append({'n':n,'stage':stage,'workouts':runs+gyms})
 info={
@@ -144,4 +170,7 @@ info={
 for pi,title in [(0,'Como ler a planilha'),(5,'Como medir a intensidade da corrida'),(8,'Como medir a intensidade na musculação')]:
     v=links(pi)
     if v: info['videos'].append({'title':title,'url':v[0]['url']})
-json.dump({'version':1,'info':info,'weeks':weeks},open(OUT,'w'),ensure_ascii=False,indent=1)
+# Nomes (título do app e rodapé) entram só aqui, nunca nos arquivos públicos.
+if os.environ.get('PLAN_OWNER'): info['owner']=os.environ['PLAN_OWNER']
+if os.environ.get('PLAN_AUTHOR'): info['author']=os.environ['PLAN_AUTHOR']
+json.dump({'version':2,'info':info,'weeks':weeks},open(OUT,'w'),ensure_ascii=False,indent=1)

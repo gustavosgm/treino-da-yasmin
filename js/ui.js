@@ -1,5 +1,7 @@
 // Pequenos ajudantes de interface: escape de HTML, datas em pt-BR,
-// anel de progresso, toasts, chuva de corações e modal de vídeo.
+// anel de progresso, toasts, chuva de corações, comemoração e modal de vídeo.
+
+import { icon } from './icons.js';
 
 export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -7,9 +9,13 @@ export function esc(s) {
 
 const fmtDay = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', day: 'numeric', month: 'short' });
 const fmtShort = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' });
+const fmtLong = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
+const fmtMonth = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' });
 
 export const dayLabel = (d) => fmtDay.format(d).replace(/\./g, '');
 export const shortDate = (d) => fmtShort.format(d);
+export const longDate = (d) => fmtLong.format(d);
+export const monthLabel = (d) => fmtMonth.format(d);
 
 export function ring(done, total, size = 46) {
   const r = size / 2 - 5;
@@ -95,7 +101,7 @@ export function openVideo(rawUrl, title = 'Vídeo explicativo') {
     <div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <div class="sheet-head">
         <strong>${esc(title)}</strong>
-        <button class="icon-btn" data-action="close-modal" aria-label="Fechar">✕</button>
+        <button class="icon-btn" data-action="close-modal" aria-label="Fechar">${icon.close(22)}</button>
       </div>
       ${
         id
@@ -104,7 +110,7 @@ export function openVideo(rawUrl, title = 'Vídeo explicativo') {
               allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></div>`
           : ''
       }
-      <a class="btn btn-soft" href="${esc(url)}" target="_blank" rel="noopener">Abrir no YouTube ↗</a>
+      <a class="btn btn-soft" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Abrir no YouTube ↗</a>
     </div>`;
   modal.hidden = false;
 }
@@ -135,6 +141,20 @@ export function confirmSheet(message, okLabel = 'Confirmar') {
       resolve(b?.dataset.confirm === '1');
     };
   });
+}
+
+/** Comemoração: folha com emoji grande, título e um botão pra fechar. */
+export function celebrate({ emoji = '🏆', title, text = '', button = 'Eba! 💖' }) {
+  const modal = document.getElementById('modal');
+  modal.innerHTML = `
+    <div class="sheet sheet-party" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <div class="party-emoji">${esc(emoji)}</div>
+      <h2>${esc(title)}</h2>
+      ${text ? `<p>${esc(text)}</p>` : ''}
+      <button class="btn btn-main btn-block" data-action="close-modal">${esc(button)}</button>
+    </div>`;
+  modal.hidden = false;
+  hearts(null, 40);
 }
 
 /** Folha com várias opções; devolve a chave escolhida ou null (cancelar/fora). */
