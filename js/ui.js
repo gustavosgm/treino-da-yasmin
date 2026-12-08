@@ -1,5 +1,7 @@
 // Pequenos ajudantes de interface: escape de HTML, datas em pt-BR,
-// anel de progresso, toasts, chuva de corações e modal de vídeo.
+// anel de progresso, toasts, chuva de corações, comemoração e modal de vídeo.
+
+import { icon } from './icons.js';
 
 export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -7,9 +9,13 @@ export function esc(s) {
 
 const fmtDay = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', day: 'numeric', month: 'short' });
 const fmtShort = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' });
+const fmtLong = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
+const fmtMonth = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' });
 
 export const dayLabel = (d) => fmtDay.format(d).replace(/\./g, '');
 export const shortDate = (d) => fmtShort.format(d);
+export const longDate = (d) => fmtLong.format(d);
+export const monthLabel = (d) => fmtMonth.format(d);
 
 export function ring(done, total, size = 46) {
   const r = size / 2 - 5;
@@ -90,12 +96,12 @@ export function openVideo(rawUrl, title = 'Vídeo explicativo') {
   const url = safeUrl(rawUrl);
   if (!url) return toast('Esse link de vídeo não parece válido 🤔');
   const id = youtubeId(url);
-  const modal = document.getElementById('modal');
+  const modal = settleSheet();
   modal.innerHTML = `
     <div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <div class="sheet-head">
         <strong>${esc(title)}</strong>
-        <button class="icon-btn" data-action="close-modal" aria-label="Fechar">✕</button>
+        <button class="icon-btn" data-action="close-modal" aria-label="Fechar">${icon.close(22)}</button>
       </div>
       ${
         id
@@ -104,20 +110,37 @@ export function openVideo(rawUrl, title = 'Vídeo explicativo') {
               allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></div>`
           : ''
       }
-      <a class="btn btn-soft" href="${esc(url)}" target="_blank" rel="noopener">Abrir no YouTube ↗</a>
+      <a class="btn btn-soft" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Abrir no YouTube ↗</a>
     </div>`;
   modal.hidden = false;
+}
+
+let pendingSheet = null; // pergunta aberta esperando resposta
+
+/** Antes de abrir outra folha: encerra a pergunta que estava aberta (como "cancelar"). */
+function settleSheet() {
+  const modal = document.getElementById('modal');
+  modal.onclick = null;
+  const pending = pendingSheet;
+  pendingSheet = null;
+  pending?.(null);
+  return modal;
 }
 
 export function closeModal() {
   const modal = document.getElementById('modal');
   modal.hidden = true;
   modal.innerHTML = '';
+  modal.onclick = null;
+  // Fechou por fora (botão voltar do celular): a pergunta conta como "cancelar".
+  const pending = pendingSheet;
+  pendingSheet = null;
+  pending?.(null);
 }
 
 export function confirmSheet(message, okLabel = 'Confirmar') {
   return new Promise((resolve) => {
-    const modal = document.getElementById('modal');
+    const modal = settleSheet();
     modal.innerHTML = `
       <div class="sheet" role="alertdialog" aria-modal="true">
         <p class="confirm-msg">${esc(message)}</p>
@@ -127,20 +150,35 @@ export function confirmSheet(message, okLabel = 'Confirmar') {
         </div>
       </div>`;
     modal.hidden = false;
+    pendingSheet = () => resolve(false);
     modal.onclick = (e) => {
       const b = e.target.closest('[data-confirm]');
       if (!b && e.target !== modal) return;
-      modal.onclick = null;
+      pendingSheet = null;
       closeModal();
       resolve(b?.dataset.confirm === '1');
     };
   });
 }
 
+/** Comemoração: folha com emoji grande, título e um botão pra fechar. */
+export function celebrate({ emoji = '🏆', title, text = '', button = 'Eba! 💖' }) {
+  const modal = settleSheet();
+  modal.innerHTML = `
+    <div class="sheet sheet-party" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <div class="party-emoji">${esc(emoji)}</div>
+      <h2>${esc(title)}</h2>
+      ${text ? `<p>${esc(text)}</p>` : ''}
+      <button class="btn btn-main btn-block" data-action="close-modal">${esc(button)}</button>
+    </div>`;
+  modal.hidden = false;
+  hearts(null, 40);
+}
+
 /** Folha com várias opções; devolve a chave escolhida ou null (cancelar/fora). */
 export function chooseSheet(title, options) {
   return new Promise((resolve) => {
-    const modal = document.getElementById('modal');
+    const modal = settleSheet();
     modal.innerHTML = `
       <div class="sheet" role="dialog" aria-modal="true">
         <p class="confirm-msg">${esc(title)}</p>
@@ -148,10 +186,11 @@ export function chooseSheet(title, options) {
         <button class="btn btn-block" data-choose="">Cancelar</button>
       </div>`;
     modal.hidden = false;
+    pendingSheet = () => resolve(null);
     modal.onclick = (e) => {
       const b = e.target.closest('[data-choose]');
       if (!b && e.target !== modal) return;
-      modal.onclick = null;
+      pendingSheet = null;
       closeModal();
       resolve(b?.dataset.choose || null);
     };

@@ -1,6 +1,8 @@
 // Regras do plano: semanas efetivas (plano + edições), semana atual,
 // progresso e treinos que ficaram pendentes da semana anterior.
 
+import { seconds } from './timer.js';
+
 export const STAGES = [
   { name: 'Base', emoji: '🌱', from: 1, to: 4 },
   { name: 'Consolidação', emoji: '🌸', from: 5, to: 8 },
@@ -20,7 +22,7 @@ export class Plan {
   /** Todas as semanas: as 12 do plano (com edições aplicadas) + as criadas depois. */
   weeks() {
     const map = new Map(this.base.weeks.map((w) => [w.n, w]));
-    for (const [n, w] of Object.entries(this.state.weeks || {})) map.set(Number(n), w);
+    for (const [n, w] of Object.entries(this.state.weeks || {})) map.set(Number(n), withPlanExtras(w, map.get(Number(n))));
     return [...map.values()].sort((a, b) => a.n - b.n);
   }
 
@@ -55,7 +57,8 @@ export class Plan {
   currentWeek() {
     const start = this.state.startDate;
     if (!start) return 1;
-    const days = Math.floor((startOfDay(new Date()) - parseDate(start)) / 86400000);
+    // round: um dia com horário de verão tem 23h ou 25h.
+    const days = Math.round((startOfDay(new Date()) - parseDate(start)) / 86400000);
     const n = Math.floor(days / 7) + 1;
     return Math.min(Math.max(n, 1), this.maxWeek());
   }
@@ -81,6 +84,32 @@ export class Plan {
 
   stageOf(n) {
     return STAGES.find((s) => n >= s.from && n <= s.to) || null;
+  }
+
+  /**
+   * O que fazer hoje: a corrida sugerida pro dia da semana, se ainda não foi feita;
+   * senão o próximo treino pendente da semana atual.
+   */
+  suggestion() {
+    const w = this.week(this.currentWeek());
+    if (!w) return null;
+    const pending = w.workouts.filter((x) => !this.isDone(x.id));
+    const today = WEEKDAYS[new Date().getDay()];
+    const forToday = pending.find((x) => x.day === today);
+    if (forToday) return { workout: forToday, today: true };
+    const next = pending.find((x) => !x.day) || pending[0];
+    return next ? { workout: next, today: false } : null;
+  }
+
+  /** Dias (YYYY-MM-DD) com treino feito -> quantidade. */
+  doneByDay() {
+    const out = new Map();
+    for (const [id, when] of Object.entries(this.state.done)) {
+      if (!this.findWorkout(id)) continue;
+      const k = formatDate(new Date(when));
+      out.set(k, (out.get(k) || 0) + 1);
+    }
+    return out;
   }
 
   // ---------- progresso ----------
@@ -157,12 +186,28 @@ export class Plan {
     this.store.update((s) => delete s.weeks[n]);
   }
 
-  saveWorkout(weekN, workout) {
+  /** Salva um treino; `remapChecks` reposiciona os exercícios já marcados. */
+  saveWorkout(weekN, workout, remapChecks) {
     this.store.update((s) => {
       const w = this.editableWeek(s, weekN);
       const i = w.workouts.findIndex((x) => x.id === workout.id);
       if (i >= 0) w.workouts[i] = workout;
       else w.workouts.push(workout);
+      if (remapChecks && s.checks[workout.id]) s.checks[workout.id] = remapChecks(s.checks[workout.id]);
+    });
+  }
+
+  /** Troca um treino de lugar com o vizinho do mesmo tipo (delta -1 sobe, +1 desce). */
+  moveWorkout(weekN, id, delta) {
+    this.store.update((s) => {
+      const w = this.editableWeek(s, weekN);
+      const i = w.workouts.findIndex((x) => x.id === id);
+      if (i < 0) return;
+      const group = (x) => (x.type === 'corrida' || x.type === 'academia' ? x.type : 'outro');
+      let j = i + delta;
+      while (j >= 0 && j < w.workouts.length && group(w.workouts[j]) !== group(w.workouts[i])) j += delta;
+      if (j < 0 || j >= w.workouts.length) return;
+      [w.workouts[i], w.workouts[j]] = [w.workouts[j], w.workouts[i]];
     });
   }
 
@@ -176,69 +221,46 @@ export class Plan {
   }
 }
 
-// ---------- texto <-> treino (editor) ----------
-
 /**
- * Formato do editor, uma linha por exercício:
- *   # Nome do bloco
- *   Exercício | detalhe | link do vídeo
+ * Semana editada antes de o plano ganhar descansos e timer: os blocos que continuam
+ * iguais aos do plano herdam essas informações (sem mexer no que ela editou).
  */
-export function workoutToText(w) {
-  const lines = [];
-  if (w.steps) {
-    for (const s of w.steps) {
-      const detail = s.pair
-        ? `${s.reps}x (${s.dur} ${s.zone} + ${s.pair.dur} ${s.pair.zone})`
-        : `${s.reps > 1 ? s.reps + 'x ' : ''}${s.dur} ${s.zone}`;
-      lines.push(`${s.label} | ${detail}`);
-    }
-    return lines.join('\n');
-  }
-  for (const b of w.blocks || []) {
-    lines.push(`# ${b.name}${b.video ? ' | ' + b.video : ''}`);
-    for (const it of b.items) {
-      lines.push([it.name, it.detail || '', it.video || ''].join(' | ').replace(/( \| )+$/, ''));
-    }
-  }
-  return lines.join('\n');
-}
-
-export function textToBlocks(text) {
-  const blocks = [];
-  for (const raw of text.split('\n')) {
-    const line = raw.trim();
-    if (!line) continue;
-    if (line.startsWith('#')) {
-      const [name, video] = line.replace(/^#+\s*/, '').split('|').map((x) => x.trim());
-      blocks.push({ name: name || 'Bloco', items: [], ...(isHttp(video) ? { video } : {}) });
-      continue;
-    }
-    if (!blocks.length) blocks.push({ name: 'Exercícios', items: [] });
-    const [name, detail = '', video = ''] = line.split('|').map((x) => x.trim());
-    blocks[blocks.length - 1].items.push({ name, detail, ...(isHttp(video) ? { video } : {}) });
-  }
-  return blocks;
+function withPlanExtras(week, baseWeek) {
+  if (!baseWeek) return week;
+  let touched = false;
+  const workouts = week.workouts.map((x) => {
+    const bx = baseWeek.workouts.find((y) => y.id === x.id);
+    if (!bx?.blocks || !x.blocks) return x;
+    let changed = false;
+    const blocks = x.blocks.map((b, i) => {
+      const bb = bx.blocks[i];
+      if (!bb || bb.name !== b.name || b.rest !== undefined || !bb.rest) return b;
+      changed = true;
+      return { ...b, rest: bb.rest, ...(bb.hiit ? { hiit: bb.hiit, note: bb.note } : {}) };
+    });
+    if (!changed) return x;
+    touched = true;
+    return { ...x, blocks };
+  });
+  return touched ? { ...week, workouts } : week;
 }
 
 // ---------- utilidades ----------
 
-function isHttp(s) {
-  return /^https?:\/\//i.test(s || '');
-}
+const WEEKDAYS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 
 export function newId() {
   return 'c-' + Math.random().toString(36).slice(2, 10);
 }
 
+/** Minutos cronometrados da corrida (etapas em km ficam de fora). */
 export function runMinutes(w) {
   let total = 0;
   for (const s of w.steps || []) {
-    const a = parseInt(s.dur) || 0;
-    const isKm = /km/.test(s.dur);
-    const b = s.pair ? parseInt(s.pair.dur) || 0 : 0;
-    if (!isKm) total += s.reps * (a + b);
+    const reps = Math.max(1, Number(s.reps) || 1);
+    total += reps * ((seconds(s.dur, 'min') || 0) + (s.pair ? seconds(s.pair.dur, 'min') || 0 : 0));
   }
-  return total;
+  return Math.round(total / 60);
 }
 
 function startOfDay(d) {
