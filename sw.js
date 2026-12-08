@@ -2,7 +2,7 @@
 // Arquivos do app: cache primeiro, atualiza em segundo plano.
 // Nuvem (Firestore) e YouTube: sempre direto na rede.
 
-const CACHE = 'meu-treino-v1';
+const CACHE = 'meu-treino-v2';
 const SHELL = [
   './',
   'index.html',

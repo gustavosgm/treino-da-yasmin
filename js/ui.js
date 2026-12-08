@@ -88,6 +88,7 @@ export function openVideo(url, title = 'Vídeo explicativo') {
       ${
         id
           ? `<div class="video-wrap"><iframe src="https://www.youtube-nocookie.com/embed/${esc(id)}?rel=0&playsinline=1" title="${esc(title)}"
+              referrerpolicy="strict-origin-when-cross-origin"
               allow="accelerometer; autoplay; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></div>`
           : ''
       }

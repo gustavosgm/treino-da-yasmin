@@ -52,7 +52,9 @@ firestore.rules         só get/create/update em progresso/{id de 40 hex}; sem l
   adicionar, editar e apagar treinos; "Voltar ao original" descarta. "Criar nova semana" (13+)
   copia a última ou começa em branco. O editor é texto: `nome | detalhe | link`, `#` = bloco.
 - **Vídeos.** Os links do PDF foram associados a cada exercício pela posição na página.
-  Abrem num modal com o player (youtube-nocookie) e link pro YouTube.
+  Abrem num modal com o player (youtube-nocookie) e link pro YouTube. O iframe precisa de
+  `referrerpolicy="strict-origin-when-cross-origin"` (a página usa `no-referrer`); sem isso o YouTube dá erro 153.
+  Só a origem vai no referer, nunca o `#k=`.
 
 ## Modelo de dados (plano)
 
