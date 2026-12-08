@@ -96,7 +96,7 @@ export function openVideo(rawUrl, title = 'Vídeo explicativo') {
   const url = safeUrl(rawUrl);
   if (!url) return toast('Esse link de vídeo não parece válido 🤔');
   const id = youtubeId(url);
-  const modal = document.getElementById('modal');
+  const modal = settleSheet();
   modal.innerHTML = `
     <div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <div class="sheet-head">
@@ -115,15 +115,32 @@ export function openVideo(rawUrl, title = 'Vídeo explicativo') {
   modal.hidden = false;
 }
 
+let pendingSheet = null; // pergunta aberta esperando resposta
+
+/** Antes de abrir outra folha: encerra a pergunta que estava aberta (como "cancelar"). */
+function settleSheet() {
+  const modal = document.getElementById('modal');
+  modal.onclick = null;
+  const pending = pendingSheet;
+  pendingSheet = null;
+  pending?.(null);
+  return modal;
+}
+
 export function closeModal() {
   const modal = document.getElementById('modal');
   modal.hidden = true;
   modal.innerHTML = '';
+  modal.onclick = null;
+  // Fechou por fora (botão voltar do celular): a pergunta conta como "cancelar".
+  const pending = pendingSheet;
+  pendingSheet = null;
+  pending?.(null);
 }
 
 export function confirmSheet(message, okLabel = 'Confirmar') {
   return new Promise((resolve) => {
-    const modal = document.getElementById('modal');
+    const modal = settleSheet();
     modal.innerHTML = `
       <div class="sheet" role="alertdialog" aria-modal="true">
         <p class="confirm-msg">${esc(message)}</p>
@@ -133,10 +150,11 @@ export function confirmSheet(message, okLabel = 'Confirmar') {
         </div>
       </div>`;
     modal.hidden = false;
+    pendingSheet = () => resolve(false);
     modal.onclick = (e) => {
       const b = e.target.closest('[data-confirm]');
       if (!b && e.target !== modal) return;
-      modal.onclick = null;
+      pendingSheet = null;
       closeModal();
       resolve(b?.dataset.confirm === '1');
     };
@@ -145,7 +163,7 @@ export function confirmSheet(message, okLabel = 'Confirmar') {
 
 /** Comemoração: folha com emoji grande, título e um botão pra fechar. */
 export function celebrate({ emoji = '🏆', title, text = '', button = 'Eba! 💖' }) {
-  const modal = document.getElementById('modal');
+  const modal = settleSheet();
   modal.innerHTML = `
     <div class="sheet sheet-party" role="dialog" aria-modal="true" aria-label="${esc(title)}">
       <div class="party-emoji">${esc(emoji)}</div>
@@ -160,7 +178,7 @@ export function celebrate({ emoji = '🏆', title, text = '', button = 'Eba! �
 /** Folha com várias opções; devolve a chave escolhida ou null (cancelar/fora). */
 export function chooseSheet(title, options) {
   return new Promise((resolve) => {
-    const modal = document.getElementById('modal');
+    const modal = settleSheet();
     modal.innerHTML = `
       <div class="sheet" role="dialog" aria-modal="true">
         <p class="confirm-msg">${esc(title)}</p>
@@ -168,10 +186,11 @@ export function chooseSheet(title, options) {
         <button class="btn btn-block" data-choose="">Cancelar</button>
       </div>`;
     modal.hidden = false;
+    pendingSheet = () => resolve(null);
     modal.onclick = (e) => {
       const b = e.target.closest('[data-choose]');
       if (!b && e.target !== modal) return;
-      modal.onclick = null;
+      pendingSheet = null;
       closeModal();
       resolve(b?.dataset.choose || null);
     };

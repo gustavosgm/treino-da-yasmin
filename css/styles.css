@@ -189,11 +189,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .journey { margin-top: 12px; padding: 14px 14px 12px; }
 .journey-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
 .journey-head strong { font-family: var(--display); font-weight: 600; font-size: 16px; }
-.journey-track { position: relative; display: grid; grid-template-columns: repeat(12, 1fr) 22px; align-items: center; justify-items: center; }
+.journey-track { position: relative; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)) 22px; align-items: center; justify-items: center; }
 .journey-line { position: absolute; left: calc((100% - 22px) / 24); right: calc(22px + (100% - 22px) / 24); top: 50%; height: 4px; margin-top: -2px; border-radius: 4px; background: var(--pink-soft); overflow: hidden; }
 .journey-line span { display: block; height: 100%; background: var(--grad); border-radius: inherit; }
 .jdot {
-  position: relative; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
+  position: relative; width: min(22px, 100% - 1px); aspect-ratio: 1; height: auto; padding: 0; border-radius: 50%; display: grid; place-items: center;
   font: 800 10.5px var(--body); text-align: center; color: var(--muted);
   background: #fff; border: 2px solid var(--pink-soft);
 }
@@ -201,7 +201,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .jdot.is-done { background: var(--grad); border-color: transparent; color: #fff; font-size: 11px; }
 .jdot.is-part { border-color: var(--pink); color: var(--pink-deep); }
 .jdot.is-missed { border-color: #e3d3e8; }
-.jdot.is-now { width: 28px; height: 28px; border-color: var(--pink-deep); color: var(--pink-deep); font-size: 12.5px; box-shadow: 0 0 0 4px rgba(255, 116, 177, 0.22); animation: glow 2s ease-in-out infinite; }
+.jdot.is-now { width: min(28px, 100% + 5px); z-index: 1; border-color: var(--pink-deep); color: var(--pink-deep); font-size: 12.5px; box-shadow: 0 0 0 4px rgba(255, 116, 177, 0.22); animation: glow 2s ease-in-out infinite; }
 .jdot.is-now.is-done { color: #fff; }
 @keyframes glow { 50% { box-shadow: 0 0 0 7px rgba(255, 116, 177, 0.1); } }
 .jflag { font-size: 16px; position: relative; }
@@ -374,7 +374,7 @@ button.rest-chip:active { transform: scale(0.95); background: var(--pink-soft); 
 .timer[data-zone='z4'] { --tc: #f07f3c; }
 .timer[data-zone='z5'] { --tc: #e03a66; }
 .timer-count { margin: 0; font-weight: 800; font-size: 14px; color: var(--muted); }
-.timer-ring { position: relative; width: min(78vw, 300px); aspect-ratio: 1; margin: 10px auto 6px; }
+.timer-ring { position: relative; width: min(78vw, 300px, 42vh); aspect-ratio: 1; margin: 10px auto 6px; }
 .timer-ring::before {
   content: ''; position: absolute; inset: 4%; border-radius: 50%;
   background: #fff; box-shadow: 0 14px 40px rgba(221, 63, 140, 0.22);
@@ -441,16 +441,16 @@ button.rest-chip:active { transform: scale(0.95); background: var(--pink-soft); 
 .editor { margin-top: 6px; }
 .ed-top { padding: 16px; }
 .ed-top .field:last-child { margin-bottom: 0; }
-.seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 5px; border-radius: 18px; background: var(--pink-mist); margin-bottom: 16px; }
-.seg button { display: grid; justify-items: center; gap: 2px; padding: 9px 4px; border-radius: 14px; font: 600 13.5px var(--display); color: var(--muted); text-align: center; }
+.seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 5px; border-radius: 18px; background: var(--pink-mist); margin-bottom: 16px; }
+.seg button { display: grid; justify-items: center; gap: 2px; padding: 9px 2px; border-radius: 14px; font: 600 clamp(11.5px, 3.7vw, 13.5px) var(--display); color: var(--muted); text-align: center; white-space: nowrap; overflow-wrap: normal; }
 .seg button span { font-size: 21px; }
 .seg button.on { background: #fff; color: var(--pink-deep); box-shadow: 0 3px 10px rgba(221, 63, 140, 0.16); }
 .ed-block { padding: 12px; margin-bottom: 12px; }
 .ed-head { display: flex; align-items: center; gap: 6px; }
 .ed-name { flex: 1; min-width: 0; font-family: var(--display); font-weight: 600; color: var(--lilac-deep); padding: 9px 12px; }
 .ed-block > .ed-name { width: 100%; }
-.ed-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
-.ed-tools { display: flex; gap: 4px; }
+.ed-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.ed-tools { display: flex; gap: 4px; margin-left: auto; }
 .ed-tools .mini-btn { width: 34px; }
 .ed-rest { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 800; color: var(--pink-deep); }
 .ed-rest select { width: auto; padding: 7px 30px 7px 10px; font-size: 16px; border-radius: 12px; }
@@ -465,7 +465,7 @@ button.rest-chip:active { transform: scale(0.95); background: var(--pink-soft); 
   display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; margin-top: 8px; padding: 10px;
   border-radius: 14px; color: var(--lilac-deep); font-weight: 800; font-size: 14.5px; background: #faf3ff;
 }
-.ed-step-row { display: flex; align-items: center; gap: 6px; margin-top: 10px; }
+.ed-step-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
 .stepper { flex: none; display: inline-flex; align-items: center; border-radius: 14px; background: var(--pink-mist); border: 1.5px solid var(--pink-soft); }
 .stepper button { width: 36px; height: 44px; text-align: center; font: 600 20px var(--display); color: var(--pink-deep); }
 .stepper output { min-width: 34px; text-align: center; font: 600 16px var(--display); }

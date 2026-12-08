@@ -76,6 +76,25 @@ export function clearDraft() {
   draft = null;
 }
 
+/** Tem mudança no rascunho que ainda não foi salva? */
+export function draftDirty() {
+  return Boolean(draft?.dirty);
+}
+
+/**
+ * Enter num campo do editor: em vez de salvar o treino sem querer, pula pro próximo campo
+ * (ou fecha o teclado, se era o último).
+ */
+export function editorEnter(target) {
+  const form = target.closest('#edit-form');
+  if (!form || target.tagName !== 'INPUT') return false;
+  const fields = [...form.querySelectorAll('input')];
+  const next = fields[fields.indexOf(target) + 1];
+  if (next) next.focus();
+  else target.blur();
+  return true;
+}
+
 function setPath(path, value) {
   const parts = path.split('.');
   let o = draft;
@@ -213,6 +232,7 @@ export function editorHtml(weekN) {
 export function editorInput(target) {
   if (!draft || !target.dataset?.f) return;
   setPath(target.dataset.f, target.value);
+  draft.dirty = true;
 }
 
 function move(list, i, delta) {
@@ -231,6 +251,13 @@ export function editorClick(el) {
   const b = Number(el.dataset.b);
   const i = Number(el.dataset.i);
   const s = Number(el.dataset.s);
+  const focus = applyClick(d, el, b, i, s);
+  // Abrir/fechar o campo de vídeo não é mudança no treino.
+  if (focus !== null && !/^video-/.test(el.dataset.ed)) d.dirty = true;
+  return focus;
+}
+
+function applyClick(d, el, b, i, s) {
   switch (el.dataset.ed) {
     case 'type': {
       d.type = el.dataset.v;

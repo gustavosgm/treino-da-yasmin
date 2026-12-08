@@ -3,7 +3,7 @@
 // Nuvem (Firestore) e YouTube: sempre direto na rede.
 // Ao mudar arquivos do app, suba a versão do CACHE.
 
-const CACHE = 'meu-treino-v5';
+const CACHE = 'meu-treino-v6';
 const SHELL = [
   './',
   'index.html',

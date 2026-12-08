@@ -95,6 +95,11 @@ export function hiitPhases(block) {
     }
   }
   out.pop(); // depois do último exercício não tem intervalo
+  // No intervalo, a voz já avisa qual é o próximo exercício.
+  out.forEach((p, i) => {
+    if (p.kind === 'ease' && out[i + 1]) p.say = `Respira. Próximo: ${out[i + 1].label}`;
+    if (p.kind === 'prep' && out[i + 1]) p.say = `Prepara. Começa com ${out[i + 1].label}`;
+  });
   return out;
 }
 
@@ -105,7 +110,8 @@ function audio() {
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return null;
   if (!ctx) ctx = new AC();
-  if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+  // 'interrupted' acontece no iPhone depois de uma ligação ou de trocar de app.
+  if (ctx.state !== 'running') ctx.resume().catch(() => {});
   return ctx;
 }
 
@@ -155,11 +161,12 @@ export function cue(kind) {
   } catch {}
 }
 
+let utterance = null; // guarda a referência: alguns navegadores cortam a fala se ela for descartada
 export function speak(text) {
   if (!prefs.get('voice') || !('speechSynthesis' in window) || !text) return;
   try {
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
+    if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
+    const u = (utterance = new SpeechSynthesisUtterance(text));
     u.lang = 'pt-BR';
     const voice = speechSynthesis.getVoices().find((v) => /^pt[-_]BR/i.test(v.lang));
     if (voice) u.voice = voice;
@@ -187,16 +194,20 @@ async function keepAwake(on) {
 
 /** Texto falado na troca de fase. */
 function announce(p) {
+  if (p.say) return p.say;
   const time = p.sec ? human(p.sec).replace(/min/g, 'minutos').replace(/^1 minutos/, '1 minuto').replace(/seg/g, 'segundos') : p.dist;
   const zone = p.zone ? `, zona ${p.zone.replace(/\D/g, '')}` : '';
   return `${p.label}${time ? ', ' + time : ''}${zone}`;
 }
+
+const AWAY_MS = 90 * 1000;
 
 class Guided {
   state = null; // { id, block, title, kind, phases, i, running, t0, elapsed, done, startedAt, finishedAt }
   listeners = new Set();
   #interval = null;
   #lastSecond = null;
+  #lastTick = null; // última vez que o relógio rodou (pra saber se o app ficou parado)
 
   on(fn) {
     this.listeners.add(fn);
@@ -251,6 +262,7 @@ class Guided {
     const now = Date.now();
     this.state = { id, block, title, kind, phases, i: 0, running: true, t0: now, elapsed: 0, done: false, startedAt: now, finishedAt: null };
     this.#lastSecond = null;
+    this.#lastTick = now;
     this.#loop(true);
     this.#save();
     cue('work');
@@ -276,6 +288,7 @@ class Guided {
     s.t0 = Date.now() - s.elapsed;
     s.running = true;
     this.#lastSecond = null;
+    this.#lastTick = Date.now();
     this.#loop(true);
     this.#save();
     this.#emit('state');
@@ -327,16 +340,20 @@ class Guided {
     this.#emit('phase');
   }
 
-  #finish(at) {
+  /** `unseen`: o tempo acabou com o app parado (ninguém viu terminar). */
+  #finish(at, unseen = false) {
     const s = this.state;
     s.done = true;
     s.running = false;
     s.finishedAt = at;
+    s.unseen = unseen;
     s.i = s.phases.length - 1;
     this.#loop(false);
     localStorage.removeItem(LS_TIMER);
-    cue('done');
-    speak('Treino concluído! Parabéns!');
+    if (!unseen) {
+      cue('done');
+      speak('Treino concluído! Parabéns!');
+    }
     this.#emit('done');
   }
 
@@ -344,10 +361,13 @@ class Guided {
   tick(now = Date.now()) {
     const s = this.state;
     if (!s || !s.running || s.done) return;
+    // O app ficou parado (tela apagada, outro app) por mais de um minuto e meio?
+    const away = now - (this.#lastTick ?? s.seenAt ?? now) > AWAY_MS;
+    this.#lastTick = now;
     let advanced = false;
     while (s.phases[s.i].sec != null && now - s.t0 >= s.phases[s.i].sec * 1000) {
       const end = s.t0 + s.phases[s.i].sec * 1000;
-      if (s.i + 1 >= s.phases.length) return this.#finish(end);
+      if (s.i + 1 >= s.phases.length) return this.#finish(end, away);
       s.i++;
       s.t0 = end;
       advanced = true;
@@ -394,13 +414,14 @@ class Guided {
       const s = JSON.parse(localStorage.getItem(LS_TIMER) || 'null');
       if (!s || !Array.isArray(s.phases) || !s.phases[s.i]) return;
       const now = Date.now();
-      if (now - s.seenAt > 6 * 3600 * 1000) return localStorage.removeItem(LS_TIMER);
+      if (!(now - s.seenAt <= 6 * 3600 * 1000)) return localStorage.removeItem(LS_TIMER);
       // O app ficou fechado por um tempo: volta pausado de onde ela viu por último.
-      if (s.running && now - s.seenAt > 90 * 1000) {
+      if (s.running && now - s.seenAt > AWAY_MS) {
         s.elapsed = Math.max(0, s.seenAt - s.t0);
         s.running = false;
       }
       this.state = s;
+      this.#lastTick = now;
       if (s.running) {
         this.#loop(true);
         this.tick(now);
@@ -470,6 +491,14 @@ class Rest {
       this.#hide = setTimeout(() => this.stop(), 4000);
     }
     this.#emit();
+  }
+
+  /** Quando a tela volta: segura a tela ligada de novo. */
+  wake() {
+    if (this.state && !this.state.done) {
+      keepAwake(true);
+      this.tick();
+    }
   }
 
   stop() {

@@ -6,7 +6,7 @@ import { Plan, STAGES, runMinutes, formatDate } from './plan.js';
 import { esc, ring, bar, toast, cheer, hearts, openVideo, closeModal, confirmSheet, chooseSheet, celebrate, dayLabel, shortDate, longDate, monthLabel } from './ui.js';
 import { icon } from './icons.js';
 import { guided, rest, prefs, seconds, clock, human, runPhases, hiitPhases, unlockAudio } from './timer.js';
-import { openDraft, clearDraft, editorHtml, editorInput, editorClick, draftToWorkout } from './editor.js';
+import { openDraft, clearDraft, draftDirty, editorHtml, editorInput, editorClick, editorEnter, draftToWorkout } from './editor.js';
 
 const LS_KEY = 'treino.key';
 const $view = document.getElementById('view');
@@ -24,6 +24,7 @@ let owner = '';
 let author = '';
 let route = { name: 'home' };
 let animateNext = false;
+let renderedDay = '';
 
 // ---------------------------------------------------------------- boot
 
@@ -75,8 +76,17 @@ async function boot() {
   const saved = history.state?.route;
   if (saved?.name && saved.name !== 'welcome') route = saved;
   history.replaceState({ route }, '');
-  window.addEventListener('popstate', (e) => {
+  window.addEventListener('popstate', async (e) => {
     closeModal();
+    // Botão voltar do celular no meio de uma edição: não joga fora sem perguntar.
+    if (route.name === 'edit' && draftDirty()) {
+      history.pushState({ route }, ''); // continua na edição enquanto pergunta
+      if (await confirmSheet('Sair sem salvar? O que você mudou nesse treino se perde.', 'Sair sem salvar')) {
+        clearDraft();
+        history.back();
+      }
+      return;
+    }
     route = e.state?.route || { name: 'home' };
     animateNext = true;
     render();
@@ -87,6 +97,9 @@ async function boot() {
     if (document.visibilityState !== 'visible') return;
     store.pull();
     guided.wake();
+    rest.wake();
+    // Ficou aberto de um dia pro outro: atualiza saudação, sugestão e semana atual.
+    if (renderedDay !== formatDate(new Date()) && route.name !== 'edit' && route.name !== 'timer' && document.getElementById('modal').hidden) render();
   });
   window.addEventListener('online', () => store.pull());
   // Lembra se ela abriu a lista de pendências (pra não fechar a cada toque).
@@ -137,6 +150,7 @@ function render() {
   const views = { welcome, home, week, workout, edit, timer: timerView, history: historyView, tips, settings };
   const fn = views[route.name] || home;
   if (route.name !== 'edit') clearDraft();
+  renderedDay = formatDate(new Date());
   const { title, body, back } = fn(route);
   $title.textContent = title;
   $back.hidden = !back;
@@ -420,7 +434,7 @@ function week({ n }) {
           editing
             ? `<button class="btn btn-soft" data-action="new-workout" data-n="${n}">＋ Adicionar treino</button>
                ${plan.isEdited(n) ? `<button class="btn btn-soft" data-action="restore-week" data-n="${n}">↺ Voltar ao original</button>` : ''}
-               ${plan.isCustom(n) ? `<button class="btn btn-danger" data-action="delete-week" data-n="${n}">Apagar semana</button>` : ''}
+               ${plan.isCustom(n) && n === plan.maxWeek() ? `<button class="btn btn-danger" data-action="delete-week" data-n="${n}">Apagar semana</button>` : ''}
                <button class="btn btn-main" data-action="toggle-edit" data-n="${n}">Pronto ✓</button>`
             : `<button class="link-btn" data-action="toggle-edit" data-n="${n}">${icon.pencil(18)} Editar esta semana</button>`
         }
@@ -613,6 +627,22 @@ function timerView() {
     return route.name === 'workout' ? workout(route) : home();
   }
 
+  if (v.done && s.unseen) {
+    // O tempo acabou com o app parado: quem sabe se ela treinou é ela.
+    return {
+      title: s.title,
+      back: true,
+      body: `
+        <section class="welcome timer-done">
+          <div class="big-heart">⏱️</div>
+          <h1>O timer chegou ao fim</h1>
+          <p>Ele terminou enquanto o app estava fechado. Você fez o treino até o final?</p>
+          <button class="btn btn-main" data-action="timer-confirm">Fiz sim, marcar 💖</button>
+          <button class="btn btn-soft" data-action="timer-close">Ainda não</button>
+        </section>`,
+    };
+  }
+
   if (v.done) {
     const total = Math.round((s.finishedAt - s.startedAt) / 1000);
     return {
@@ -622,7 +652,7 @@ function timerView() {
         <section class="welcome timer-done">
           <div class="big-heart">🎉</div>
           <h1>Treino concluído!</h1>
-          <p>Você foi até o fim em <strong>${clock(total)}</strong>. Já marquei como feito pra você. 💖</p>
+          <p>Você foi até o fim em <strong>${clock(total)}</strong>. ${s.block != null ? 'Já marquei os exercícios do circuito pra você.' : 'Já marquei como feito pra você.'} 💖</p>
           <button class="btn btn-main" data-action="timer-close">Fechar</button>
         </section>`,
     };
@@ -689,7 +719,13 @@ function onGuided(type) {
     else paintFloat();
     return;
   }
-  if (type === 'done') {
+  if (type === 'done' && guided.state.unseen) {
+    // Terminou com o app parado: não marca nada sozinho.
+    if (route.name !== 'timer') {
+      toast('O timer terminou com o app fechado. Se você treinou, é só marcar 💖');
+      return guided.stop();
+    }
+  } else if (type === 'done') {
     finishGuided();
     if (route.name !== 'timer') {
       // Terminou com ela em outra tela: avisa e encerra.
@@ -917,7 +953,9 @@ function tips() {
 
 function settings() {
   const cur = plan.currentWeek();
-  const opts = Array.from({ length: plan.maxWeek() }, (_, i) => i + 1)
+  const opts = plan
+    .weeks()
+    .map((w) => w.n)
     .map((n) => `<option value="${n}" ${n === cur ? 'selected' : ''}>Semana ${n}</option>`)
     .join('');
   const sw = (k, label, sub) => `
@@ -963,7 +1001,7 @@ function settings() {
 function celebrateDone(weekN, el) {
   const p = plan.progress(weekN);
   if (p.total && p.done === p.total) {
-    const planDone = plan.weeks().filter((w) => w.n <= 12).every((w) => {
+    const planDone = weekN <= 12 && plan.weeks().filter((w) => w.n <= 12).every((w) => {
       const x = plan.progress(w.n);
       return x.total && x.done === x.total;
     });
@@ -998,10 +1036,26 @@ async function onClick(e) {
   const el = e.target.closest('[data-action]');
   if (!el) return;
   const { action, id, n, key, url, title, tab } = el.dataset;
+  // Com timer rodando, qualquer toque acorda o som (o iPhone suspende o áudio à toa).
+  if (guided.state?.running || rest.state) unlockAudio();
+  // Saindo da edição com mudança não salva: pergunta antes.
+  if (route.name === 'edit' && draftDirty() && ['back', 'tab', 'timer-open'].includes(action)) {
+    if (!(await confirmSheet('Sair sem salvar? O que você mudou nesse treino se perde.', 'Sair sem salvar'))) return;
+    clearDraft();
+  }
 
   switch (action) {
     case 'start': {
-      plan.setCurrentWeek(Number(document.getElementById('start-week').value), { firstTime: true });
+      const chosen = Number(document.getElementById('start-week').value);
+      // Aparelho novo: antes de começar do zero, confere se a nuvem já tem progresso.
+      if (!store.everSynced) {
+        el.disabled = true;
+        await store.pull();
+        el.disabled = false;
+        if (store.state.startDate) break; // já tinha: a tela inicial abriu sozinha
+      }
+      if (route.name !== 'welcome') break;
+      plan.setCurrentWeek(chosen, { firstTime: true });
       route = { name: 'home' };
       history.replaceState({ route }, '');
       animateNext = true;
@@ -1079,7 +1133,7 @@ async function onClick(e) {
       const f = plan.findWorkout(id);
       if (!f) break;
       const bi = el.dataset.b != null ? Number(el.dataset.b) : null;
-      const phases = bi != null ? hiitPhases(f.workout.blocks[bi]) : runPhases(f.workout);
+      const phases = bi != null ? hiitPhases(f.workout.blocks?.[bi] || {}) : runPhases(f.workout);
       if (!phases.length) {
         toast('Esse treino não tem tempos pra cronometrar 🤔');
         break;
@@ -1108,6 +1162,12 @@ async function onClick(e) {
         guided.stop();
         history.back();
       }
+      break;
+    case 'timer-confirm':
+      if (guided.state?.done) finishGuided();
+      guided.stop();
+      history.back();
+      toast('Marcado! ' + cheer());
       break;
     case 'timer-close':
       guided.stop();
@@ -1146,6 +1206,7 @@ async function onClick(e) {
     case 'delete-workout':
       if (await confirmSheet('Apagar esse treino?', 'Apagar')) {
         plan.deleteWorkout(Number(n), id);
+        clearDraft();
         history.back();
       }
       break;
@@ -1167,6 +1228,7 @@ async function onClick(e) {
       break;
     }
     case 'delete-week':
+      if (Number(n) !== plan.maxWeek()) break; // só a última, pra não abrir buraco na numeração
       if (await confirmSheet(`Apagar a semana ${n} inteira?`, 'Apagar')) {
         plan.deleteWeek(Number(n));
         setTab('home');
@@ -1210,6 +1272,11 @@ document.addEventListener('input', (e) => {
   if (e.target.closest?.('#edit-form')) editorInput(e.target);
 });
 
+// Enter no teclado não salva o treino: pula pro próximo campo.
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.isComposing && editorEnter(e.target)) e.preventDefault();
+});
+
 document.addEventListener('submit', (e) => {
   if (e.target.id !== 'edit-form') return;
   e.preventDefault();
@@ -1222,6 +1289,7 @@ document.addEventListener('submit', (e) => {
     return;
   }
   plan.saveWorkout(n, out.workout, out.checks);
+  clearDraft();
   toast('Treino salvo 💖');
   history.back();
 });

@@ -18,8 +18,8 @@ const URL_ = BASE + '#k=' + KEY;
 const NOW = new Date('2026-12-08T10:00:00-03:00'); // uma terça-feira
 
 // ---------- plano (pra conferir nomes e conteúdo sem escrever nada disso aqui) ----------
-async function decryptPlan() {
-  const bytes = Buffer.from(readFileSync(join(ROOT, 'data/plan.enc'), 'utf8').trim(), 'base64url');
+async function decryptPlan(text = readFileSync(join(ROOT, 'data/plan.enc'), 'utf8')) {
+  const bytes = Buffer.from(text.trim(), 'base64url');
   const k = await crypto.subtle.importKey('raw', Buffer.from(KEY, 'base64url'), 'AES-GCM', false, ['decrypt']);
   const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes.subarray(0, 12) }, k, bytes.subarray(12));
   return JSON.parse(new TextDecoder().decode(pt));
@@ -52,9 +52,9 @@ function mockFirestore(db) {
   };
 }
 
-async function open(db, { url = URL_, state = null, sw = 'allow', init = null } = {}) {
+async function open(db, { url = URL_, state = null, sw = 'allow', init = null, viewport = { width: 390, height: 844 }, time = NOW, slowGet = 0 } = {}) {
   const ctx = await browser.newContext({
-    viewport: { width: 390, height: 844 },
+    viewport,
     isMobile: true,
     hasTouch: true,
     locale: 'pt-BR',
@@ -63,8 +63,13 @@ async function open(db, { url = URL_, state = null, sw = 'allow', init = null } 
     permissions: ['clipboard-read', 'clipboard-write'],
   });
   ctx.setDefaultTimeout(8000);
-  await ctx.clock.install({ time: NOW });
-  await ctx.route('**firestore.googleapis.com**', mockFirestore(db));
+  await ctx.clock.install({ time });
+  const mock = mockFirestore(db);
+  await ctx.route('**firestore.googleapis.com**', async (route) => {
+    // slowGet: a leitura da nuvem demora (internet ruim), em tempo real.
+    if (slowGet && route.request().method() === 'GET') await new Promise((r) => setTimeout(r, slowGet));
+    return mock(route);
+  });
   if (state) await ctx.addInitScript((s) => localStorage.getItem('treino.state') || localStorage.setItem('treino.state', s), JSON.stringify(state));
   if (init) await ctx.addInitScript(init);
   const pg = await ctx.newPage();
@@ -356,7 +361,7 @@ await section('timer de corrida', async () => {
   ok('atalho abre o timer', (await count(pg, '.timer')) === 1 && (await txt(pg, '.timer-label')) === 'Corrida');
 
   // vai até o fim
-  await ctx.clock.fastForward(60 * 60_000);
+  await ctx.clock.runFor(60 * 60_000);
   await pg.waitForTimeout(400);
   ok('fim do timer comemora', (await count(pg, '.timer-done')) === 1);
   await tap(pg, '[data-action=timer-close]', 400);
@@ -383,7 +388,7 @@ await section('timer do HIIT', async () => {
   await tap(pg, '[data-action=timer-stop]');
   await tap(pg, '[data-confirm="0"]');
   ok('cancelar o encerramento mantém o timer', (await count(pg, '.timer')) === 1);
-  await ctx.clock.fastForward(20 * 60_000);
+  await ctx.clock.runFor(20 * 60_000);
   await pg.waitForTimeout(400);
   ok('HIIT termina sozinho', (await count(pg, '.timer-done')) === 1);
   await tap(pg, '[data-action=timer-close]', 400);
@@ -527,6 +532,258 @@ await section('segurança', async () => {
   ok('arquivos públicos sem CPF, e-mail ou telefone', !/\d{3}\.\d{3}\.\d{3}-\d{2}/.test(all) && !/[\w.+-]+@(?!anthropic)[\w-]+\.(com|br|net|org)\b/i.test(all) && !/\(?\b\d{2}\)?\s?9\d{4}[-\s]?\d{4}\b/.test(all));
   const rules = readFileSync(join(ROOT, 'firestore.rules'), 'utf8');
   ok('regras da nuvem continuam fechadas', /allow list, delete: if false/.test(rules) && /hasOnly\(\['data', 'updatedAt'\]\)/.test(rules) && !/allow (read|write)/.test(rules));
+});
+
+// =====================================================================================
+// 6. Caça a bugs: cada teste aqui reproduz uma falha que já existiu
+// =====================================================================================
+const cloudState = async (db) => decryptPlan(Object.values(db)[0].fields.data.stringValue);
+const doneCount = (pg) => pg.locator('#view > .stack .wcard.is-done').count();
+const HEART = '#view > .stack [data-action=toggle-done]';
+const startAt = async (pg, week) => {
+  await pg.selectOption('#start-week', String(week));
+  await tap(pg, '[data-action=start]', 1500);
+};
+
+await section('dois aparelhos ao mesmo tempo', async () => {
+  const db = {};
+  const a = await open(db, { sw: 'block' });
+  await startAt(a.pg, 1);
+  const b = await open(db, { sw: 'block' });
+  ok('aparelho B recebe o começo do A', (await count(b.pg, '.hero')) === 1);
+  // A fica sem internet e marca o 1º treino; B, com internet, marca o 2º.
+  await a.ctx.setOffline(true);
+  await tap(a.pg, '.hero');
+  await tap(a.pg, `${HEART} >> nth=0`, 1200);
+  await tap(b.pg, '.hero');
+  await tap(b.pg, `${HEART} >> nth=1`, 1500);
+  ok('nuvem tem o treino do B', Object.keys((await cloudState(db)).done).length === 1);
+  await a.ctx.setOffline(false);
+  await a.pg.waitForTimeout(1500);
+  const merged = await cloudState(db);
+  ok('A voltou e não apagou o treino do B (nuvem com os dois)', Object.keys(merged.done).length === 2, JSON.stringify(merged.done));
+  ok('A mostra os dois treinos', (await doneCount(a.pg)) === 2, await doneCount(a.pg));
+  await tap(b.pg, '.tab[data-tab=settings]');
+  await tap(b.pg, '[data-action=sync-now]', 800);
+  await tap(b.pg, '.tab[data-tab=home]');
+  await tap(b.pg, '.hero');
+  ok('B também fica com os dois', (await doneCount(b.pg)) === 2, await doneCount(b.pg));
+
+  // Os dois editam offline coisas diferentes e os dois desmarcam/mexem: nada marcado some.
+  await a.ctx.setOffline(true);
+  await b.ctx.setOffline(true);
+  await tap(a.pg, `${HEART} >> nth=2`, 300);
+  await tap(b.pg, `${HEART} >> nth=3`, 300);
+  await a.ctx.setOffline(false);
+  await a.pg.waitForTimeout(1500);
+  await b.ctx.setOffline(false);
+  await b.pg.waitForTimeout(1800);
+  ok('dois offline ao mesmo tempo: nuvem fica com os quatro', Object.keys((await cloudState(db)).done).length === 4, JSON.stringify((await cloudState(db)).done));
+  ok('B mostra os quatro', (await doneCount(b.pg)) === 4, await doneCount(b.pg));
+  await a.ctx.close();
+  await b.ctx.close();
+
+  // Relógio errado: C está uma hora atrasado, marca um treino; D (relógio certo) não pode passar por cima.
+  const c = await open(db, { sw: 'block', time: new Date(NOW.getTime() - 3600_000) });
+  await tap(c.pg, '.hero');
+  await tap(c.pg, `${HEART} >> nth=4`, 1500);
+  ok('aparelho com relógio atrasado consegue salvar', Object.keys((await cloudState(db)).done).length === 5);
+  const d = await open(db, { sw: 'block' });
+  await tap(d.pg, '.hero');
+  ok('outro aparelho recebe o treino do relógio atrasado', (await doneCount(d.pg)) === 5, await doneCount(d.pg));
+  await tap(d.pg, `${HEART} >> nth=5`, 1500);
+  await c.pg.evaluate(() => window.dispatchEvent(new Event('online')));
+  await c.pg.waitForTimeout(1200);
+  ok('e o atrasado recebe de volta', (await doneCount(c.pg)) === 6, await doneCount(c.pg));
+  ok('nuvem termina com os seis', Object.keys((await cloudState(db)).done).length === 6);
+  await c.ctx.close();
+  await d.ctx.close();
+});
+
+await section('aparelho novo com internet lenta', async () => {
+  const db = {};
+  const a = await open(db, { sw: 'block' });
+  await startAt(a.pg, 3);
+  await tap(a.pg, '.hero');
+  await tap(a.pg, `${HEART} >> nth=0`, 1500);
+  await a.ctx.close();
+  // Aparelho novo: a nuvem demora 3 s pra responder e ela toca em "Bora começar" antes.
+  const n = await open(db, { sw: 'block', slowGet: 3000 });
+  ok('aparelho novo ainda está nas boas-vindas', (await count(n.pg, '[data-action=start]')) === 1);
+  await n.pg.selectOption('#start-week', '9');
+  await n.pg.locator('[data-action=start]').click();
+  await n.pg.waitForTimeout(4500);
+  const hero = flat(await txt(n.pg, '.hero'));
+  ok('progresso da nuvem ganha do "começar do zero"', hero.includes('Semana 3'), hero);
+  const st = await cloudState(db);
+  ok('nuvem continua com o treino feito e a semana certa', Object.keys(st.done).length === 1 && st.trackFrom === 3, JSON.stringify([st.done, st.trackFrom]));
+  await n.ctx.close();
+
+  // Celular que perdeu a cópia local (mas lembra que já sincronizou) não sobe um estado vazio.
+  const lost = await open(db, { sw: 'block', init: () => localStorage.getItem('treino.synced') || localStorage.setItem('treino.synced', '1') });
+  await lost.pg.waitForTimeout(800);
+  ok('cópia local perdida: recupera da nuvem em vez de apagar', Object.keys((await cloudState(db)).done).length === 1 && (await count(lost.pg, '.hero')) === 1);
+  await lost.ctx.close();
+});
+
+await section('editor: Enter e sair sem salvar', async () => {
+  const db = {};
+  const e = await open(db, { sw: 'block' });
+  await startAt(e.pg, 1);
+  await tap(e.pg, '.hero');
+  await tap(e.pg, '[data-action=toggle-edit]');
+  await tap(e.pg, '[data-action=new-workout]');
+  await tap(e.pg, '#back-btn');
+  ok('sair sem ter mexido não pergunta nada', (await count(e.pg, '#edit-form')) === 0 && (await e.pg.locator('#modal').isHidden()));
+  await tap(e.pg, '[data-action=new-workout]');
+  await e.pg.locator('[data-f="title"]').pressSequentially('Treino X');
+  await e.pg.keyboard.press('Enter');
+  await e.pg.waitForTimeout(300);
+  ok('Enter não salva o treino', (await count(e.pg, '#edit-form')) === 1);
+  ok('Enter pula pro próximo campo', await e.pg.evaluate(() => document.activeElement?.dataset.f === 'subtitle'));
+  await tap(e.pg, '#back-btn');
+  ok('voltar com mudança pergunta antes', (await count(e.pg, '#modal [data-confirm]')) === 2);
+  await tap(e.pg, '#modal [data-confirm="0"]');
+  ok('cancelar mantém o que ela digitou', (await e.pg.inputValue('[data-f="title"]')) === 'Treino X');
+  await e.pg.goBack();
+  await e.pg.waitForTimeout(400);
+  ok('botão voltar do celular também pergunta', (await count(e.pg, '#modal [data-confirm]')) === 2 && (await count(e.pg, '#edit-form')) === 1);
+  await e.pg.goBack(); // voltar de novo com a pergunta aberta: fecha a pergunta e pergunta outra vez
+  await e.pg.waitForTimeout(400);
+  ok('voltar duas vezes não escapa da pergunta', (await count(e.pg, '#modal [data-confirm]')) === 2 && (await e.pg.inputValue('[data-f="title"]')) === 'Treino X');
+  await tap(e.pg, '#modal [data-confirm="1"]', 500);
+  ok('confirmar sai da edição sem salvar', (await count(e.pg, '#edit-form')) === 0 && (await count(e.pg, '.wcard')) === 7, await count(e.pg, '.wcard'));
+  // Trocar de aba no meio da edição também pergunta.
+  await tap(e.pg, '[data-action=new-workout]');
+  await e.pg.fill('[data-f="title"]', 'Treino Y');
+  await tap(e.pg, '.tab[data-tab=history]');
+  ok('trocar de aba com mudança pergunta', (await count(e.pg, '#modal [data-confirm]')) === 2);
+  await tap(e.pg, '#modal [data-confirm="0"]');
+  await e.pg.fill('[data-f="blocks.0.items.0.name"]', 'Prancha');
+  await tap(e.pg, '#edit-form button.btn-main', 500);
+  ok('salvar não pergunta e guarda o treino', (await e.pg.locator('#modal').isHidden()) && (await count(e.pg, '.wcard')) === 8);
+
+  // Semanas criadas: só a última pode ser apagada (senão a numeração fica com buraco).
+  await tap(e.pg, '.tab[data-tab=home]');
+  for (const _ of [1, 2]) {
+    await tap(e.pg, '[data-action=add-week]');
+    await tap(e.pg, '[data-choose=blank]');
+    await tap(e.pg, '.tab[data-tab=home]');
+  }
+  await tap(e.pg, '[data-action=open-week][data-n="13"].week-row');
+  await tap(e.pg, '[data-action=toggle-edit]');
+  ok('semana 13 (do meio) não pode ser apagada', (await count(e.pg, '[data-action=delete-week]')) === 0);
+  await tap(e.pg, '.tab[data-tab=home]');
+  await tap(e.pg, '[data-action=open-week][data-n="14"].week-row');
+  await tap(e.pg, '[data-action=toggle-edit]');
+  ok('semana 14 (a última) pode', (await count(e.pg, '[data-action=delete-week]')) === 1);
+  await e.ctx.close();
+});
+
+await section('timer que terminou com o app parado', async () => {
+  const db = {};
+  const t = await open(db, { sw: 'block' });
+  await startAt(t.pg, 1);
+  await tap(t.pg, '.hero');
+  await tap(t.pg, `${CARD} >> nth=0`);
+  await tap(t.pg, '[data-action=timer-start]', 400);
+  await t.ctx.clock.runFor(20_000);
+  await t.ctx.clock.fastForward(3 * 3600_000); // celular dormiu por 3 horas
+  await t.pg.waitForTimeout(400);
+  ok('não comemora nem marca sozinho', (await txt(t.pg, '.timer-done h1')).includes('chegou ao fim') && Object.keys((await t.pg.evaluate(() => JSON.parse(localStorage.getItem('treino.state')).done))).length === 0, await txt(t.pg, '.timer-done h1').catch(() => ''));
+  await tap(t.pg, '[data-action=timer-close]', 500);
+  ok('"ainda não" volta pro treino sem marcar', (await count(t.pg, '.btn-done')) === 0 && (await count(t.pg, '[data-action=timer-start]')) === 1);
+  await tap(t.pg, '[data-action=timer-start]', 400);
+  await t.ctx.clock.fastForward(3 * 3600_000);
+  await t.pg.waitForTimeout(400);
+  await tap(t.pg, '[data-action=timer-confirm]', 500);
+  ok('"fiz sim" marca o treino', (await count(t.pg, '.btn-done')) === 1);
+  // Com ela em outra tela: avisa, encerra e não marca.
+  await t.pg.goBack();
+  await tap(t.pg, `${CARD} >> nth=1`);
+  await tap(t.pg, '[data-action=timer-start]', 400);
+  await t.pg.goBack();
+  await t.pg.waitForTimeout(300);
+  await t.ctx.clock.fastForward(3 * 3600_000);
+  await t.pg.waitForTimeout(400);
+  const doneNow = Object.keys(await t.pg.evaluate(() => JSON.parse(localStorage.getItem('treino.state')).done)).length;
+  ok('em outra tela: some o timer e não marca', (await count(t.pg, '.pill-timer')) === 0 && doneNow === 1, doneNow);
+
+  const calc = await t.pg.evaluate(async () => {
+    const { runMinutes } = await import('./js/plan.js');
+    const { mergeStates } = await import('./js/store.js');
+    const m = mergeStates(
+      { startDate: '2026-11-30', trackFrom: 2, done: { a: '2026-12-01T10:00:00Z', b: '2026-12-02T10:00:00Z' }, checks: { x: { '0-0': true } }, weeks: { 13: { n: 13, workouts: [] } } },
+      { startDate: '2026-12-07', trackFrom: 1, done: { b: '2026-12-01T09:00:00Z', c: '2026-12-03T10:00:00Z' }, checks: { x: { '0-1': true, '0-2': false } }, weeks: { 14: { n: 14, workouts: [] } } },
+      false
+    );
+    return {
+      seg: runMinutes({ steps: [{ reps: 8, dur: '30 seg', pair: { dur: '30 seg' } }, { reps: 1, dur: '5 min' }, { reps: 1, dur: '5 km' }] }),
+      frac: runMinutes({ steps: [{ reps: 2, dur: '2,5 min' }] }),
+      m,
+    };
+  });
+  ok('etapas em segundos contam como segundos no total', calc.seg === 13 && calc.frac === 5, JSON.stringify([calc.seg, calc.frac]));
+  ok('juntar estados: une os feitos (data mais antiga), os marcados e as semanas', Object.keys(calc.m.done).join() === 'a,b,c' && calc.m.done.b.includes('T09') && calc.m.checks.x['0-0'] && calc.m.checks.x['0-1'] && !calc.m.checks.x['0-2'] && calc.m.weeks[13] && calc.m.weeks[14] && calc.m.startDate === '2026-11-30' && calc.m.trackFrom === 2, JSON.stringify(calc.m));
+  await t.ctx.close();
+});
+
+await section('tela pequena (320 px)', async () => {
+  const db = {};
+  const s = await open(db, { sw: 'block', viewport: { width: 320, height: 568 } });
+  const overflow = (where) =>
+    s.pg.evaluate((where) => {
+      const out = [];
+      for (const el of document.querySelectorAll('#view *, #tabs *, .topbar *, #float *, #modal *')) {
+        if (el.closest('.fly-heart, svg, details:not([open]) > :not(summary)')) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width && (r.right > innerWidth + 1 || r.left < -1)) out.push(`${where}: ${el.tagName}.${String(el.className).slice(0, 30)} ${Math.round(r.left)}..${Math.round(r.right)}`);
+      }
+      return out.slice(0, 3);
+    }, where);
+  const bad = [];
+  const check = async (where) => bad.push(...(await overflow(where)));
+  await check('boas-vindas');
+  await startAt(s.pg, 6);
+  await check('início');
+  const dots = await s.pg.evaluate(() => [...document.querySelectorAll('.jdot:not(.is-now)')].map((d) => d.getBoundingClientRect()).map((r) => [r.left, r.right, r.width]));
+  ok('bolinhas da trilha não se encostam', dots.every((d, i) => i === 0 || d[0] >= dots[i - 1][1] - 0.5 || d[0] - dots[i - 1][1] > 10) && dots.every((d) => d[2] >= 14), JSON.stringify(dots.map((d) => d.map(Math.round))));
+  await tap(s.pg, '.hero');
+  await check('semana');
+  await tap(s.pg, '[data-action=toggle-edit]');
+  await check('semana em edição');
+  await tap(s.pg, `[data-action=edit-workout] >> nth=0`);
+  await check('editor de corrida');
+  await s.pg.goBack();
+  await tap(s.pg, '.wcard-main >> nth=4');
+  await check('editor de musculação');
+  const segs = await s.pg.evaluate(() => [...document.querySelectorAll('.seg button')].map((b) => Math.round(b.getBoundingClientRect().height)));
+  ok('nomes dos tipos de treino não quebram no meio', new Set(segs).size === 1, segs.join());
+  await s.pg.goBack();
+  await tap(s.pg, '[data-action=toggle-edit]');
+  await tap(s.pg, `${CARD} >> nth=4`);
+  await tap(s.pg, '.rest-chip >> nth=0');
+  await check('musculação com descanso');
+  await s.pg.goBack();
+  await tap(s.pg, `${CARD} >> nth=0`);
+  await check('corrida');
+  await tap(s.pg, '[data-action=timer-start]', 400);
+  await check('timer');
+  const fits = await s.pg.evaluate(() => {
+    const r = document.querySelector('.timer-opts').getBoundingClientRect();
+    const ring = document.querySelector('.timer-ring').getBoundingClientRect();
+    const time = document.querySelector('#t-time').getBoundingClientRect();
+    return { optsBottom: r.bottom, h: innerHeight, scrollH: document.documentElement.scrollHeight, timeIn: time.left >= ring.left && time.right <= ring.right };
+  });
+  ok('timer: o tempo cabe dentro do anel', fits.timeIn, JSON.stringify(fits));
+  await tap(s.pg, '[data-action=timer-stop]');
+  await tap(s.pg, '#modal [data-confirm="1"]', 500);
+  for (const tab of ['history', 'tips', 'settings']) {
+    await tap(s.pg, `.tab[data-tab=${tab}]`);
+    await check(tab);
+  }
+  ok('nada passa da largura da tela em 320 px', bad.length === 0, bad.join(' ; '));
+  await s.ctx.close();
 });
 
 await browser.close();

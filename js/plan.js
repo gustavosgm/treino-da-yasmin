@@ -1,6 +1,8 @@
 // Regras do plano: semanas efetivas (plano + edições), semana atual,
 // progresso e treinos que ficaram pendentes da semana anterior.
 
+import { seconds } from './timer.js';
+
 export const STAGES = [
   { name: 'Base', emoji: '🌱', from: 1, to: 4 },
   { name: 'Consolidação', emoji: '🌸', from: 5, to: 8 },
@@ -55,7 +57,8 @@ export class Plan {
   currentWeek() {
     const start = this.state.startDate;
     if (!start) return 1;
-    const days = Math.floor((startOfDay(new Date()) - parseDate(start)) / 86400000);
+    // round: um dia com horário de verão tem 23h ou 25h.
+    const days = Math.round((startOfDay(new Date()) - parseDate(start)) / 86400000);
     const n = Math.floor(days / 7) + 1;
     return Math.min(Math.max(n, 1), this.maxWeek());
   }
@@ -250,15 +253,14 @@ export function newId() {
   return 'c-' + Math.random().toString(36).slice(2, 10);
 }
 
+/** Minutos cronometrados da corrida (etapas em km ficam de fora). */
 export function runMinutes(w) {
   let total = 0;
   for (const s of w.steps || []) {
-    const a = parseInt(s.dur) || 0;
-    const isKm = /km/.test(s.dur);
-    const b = s.pair ? parseInt(s.pair.dur) || 0 : 0;
-    if (!isKm) total += s.reps * (a + b);
+    const reps = Math.max(1, Number(s.reps) || 1);
+    total += reps * ((seconds(s.dur, 'min') || 0) + (s.pair ? seconds(s.pair.dur, 'min') || 0 : 0));
   }
-  return total;
+  return Math.round(total / 60);
 }
 
 function startOfDay(d) {

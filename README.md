@@ -45,7 +45,11 @@ firestore.rules         só get/create/update em progresso/{id de 40 hex}; sem l
 - **Sem login.** O id do documento na nuvem é `SHA-256("treino-progresso:" + chave)`, e o
   progresso sobe criptografado com a mesma chave. Quem não tem o link não lê nem acha o documento.
 - **Local-first.** Toda ação salva no `localStorage` na hora e sobe pro Firestore 800 ms depois.
-  Ao abrir/voltar pro app, busca a nuvem; vence quem tiver `updatedAt` maior (uma pessoa só usa).
+  Antes de gravar, o app sempre lê a nuvem. Se ela mudou desde a última sincronização deste
+  aparelho (`treino.synced`) e ele não tem nada pendente, adota a nuvem; se os dois lados
+  mudaram, junta (treino feito ou exercício marcado em qualquer lado continua; o resto vem do
+  mais recente). Não há "apagados" na junção: desmarcar offline em conflito pode voltar marcado.
+  Quem abrir o link de verdade mexe no progresso de verdade.
 - **Semana atual.** No primeiro acesso ela escolhe em que semana está; isso vira `startDate`
   (segunda-feira da semana 1). Muda sozinho toda segunda. Dá pra ajustar em Ajustes.
 - **Pendências.** Treino não feito continua pendente na semana dele E aparece na semana seguinte
