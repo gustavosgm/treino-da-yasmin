@@ -296,7 +296,7 @@ input, select, textarea {
   width: 100%; font: inherit; color: var(--ink); background: #fff;
   border: 2px solid var(--line); border-radius: 14px; padding: 12px 14px;
 }
-textarea { font-size: 14.5px; line-height: 1.5; resize: vertical; }
+textarea { font-size: 16px; line-height: 1.5; resize: vertical; } /* 16px: evita zoom no iPhone */
 .hint { font-size: 13px; color: var(--muted); margin: 4px 0 8px; }
 .hint code { background: var(--lilac-soft); padding: 1px 5px; border-radius: 6px; }
 .edit-form { padding: 18px; margin-top: 6px; }
@@ -339,6 +339,7 @@ textarea { font-size: 14.5px; line-height: 1.5; resize: vertical; }
 .video-wrap { position: relative; aspect-ratio: 16 / 9; border-radius: 16px; overflow: hidden; background: #000; }
 .video-wrap iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .confirm-msg { font-size: 16px; font-weight: 600; margin: 6px 4px; }
+.sheet .btn-block + .btn-block { margin-top: -2px; }
 
 .toast {
   position: fixed; left: 50%; top: calc(var(--safe-t) + 64px); z-index: 30;

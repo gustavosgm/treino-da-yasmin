@@ -3,7 +3,7 @@
 import { decryptText } from './crypto.js';
 import { Store, cloudEnabled } from './store.js';
 import { Plan, STAGES, workoutToText, textToBlocks, newId, runMinutes } from './plan.js';
-import { esc, ring, bar, toast, cheer, hearts, openVideo, closeModal, confirmSheet, dayLabel, shortDate } from './ui.js';
+import { esc, ring, bar, toast, cheer, hearts, openVideo, closeModal, confirmSheet, chooseSheet, dayLabel, shortDate } from './ui.js';
 
 const LS_KEY = 'treino.key';
 const $view = document.getElementById('view');
@@ -23,8 +23,17 @@ let route = { name: 'home' };
 async function boot() {
   const key = readKey();
   if (!key) return renderLocked();
+  let payload;
   try {
-    const payload = await fetch('data/plan.enc', { cache: 'no-cache' }).then((r) => r.text());
+    const res = await fetch('data/plan.enc', { cache: 'no-cache' });
+    if (!res.ok) throw new Error('plan ' + res.status);
+    payload = await res.text();
+  } catch (e) {
+    // Sem internet e sem cópia salva: não é problema do link, então a chave fica guardada.
+    console.error(e);
+    return renderOffline();
+  }
+  try {
     const base = JSON.parse(await decryptText(key, payload));
     store = new Store(key);
     plan = new Plan(base, store);
@@ -35,7 +44,6 @@ async function boot() {
     document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute('content', appTitle);
   } catch (e) {
     console.error(e);
-    localStorage.removeItem(LS_KEY);
     return renderLocked('Esse link não abriu o app. Confere se copiou ele inteirinho 💭');
   }
 
@@ -44,6 +52,8 @@ async function boot() {
     if (kind === 'remote') {
       // Abriu num aparelho novo e a nuvem já tinha o progresso: pula as boas-vindas.
       if (route.name === 'welcome' && store.state.startDate) route = { name: 'home' };
+      // Não redesenha no meio de uma edição (perderia o que está sendo digitado).
+      if (route.name === 'edit') return;
       render();
     }
   });
@@ -147,6 +157,18 @@ function renderLocked(msg) {
     location.hash = 'k=' + m[1];
     location.reload();
   };
+}
+
+function renderOffline() {
+  document.getElementById('tabs').hidden = true;
+  $back.hidden = true;
+  $view.innerHTML = `
+    <section class="welcome">
+      <div class="big-heart">📴</div>
+      <h1>Sem internet agora</h1>
+      <p>Na primeira vez o app precisa de internet pra carregar os treinos. Depois funciona até offline.</p>
+      <button class="btn btn-main" onclick="location.reload()">Tentar de novo</button>
+    </section>` + footer();
 }
 
 function welcome() {
@@ -286,8 +308,7 @@ function workoutCard(x, weekN, editing, carried = false) {
   const done = plan.isDone(x.id);
   let meta = '';
   if (x.type === 'corrida' && x.steps) {
-    const mins = runMinutes(x);
-    meta = `${x.day ? 'sugestão: ' + esc(x.day.toLowerCase()) : ''}${mins ? ` · ~${mins} min` : ''}`;
+    meta = [x.day ? 'sugestão: ' + esc(x.day.toLowerCase()) : '', runSummary(x)].filter(Boolean).join(' · ');
   } else {
     const total = plan.itemCount(x);
     const ck = plan.checkedCount(x);
@@ -364,13 +385,21 @@ function runContent(w) {
         </div>`;
     })
     .join('');
-  const mins = runMinutes(w);
+  const summary = runSummary(w);
   return `
     ${w.warmupVideo ? videoRow('Aquecimento dinâmico', 'Antes de começar', w.warmupVideo) : ''}
-    <h3 class="section-title">Passo a passo ${mins ? `<small>~${mins} min no total</small>` : ''}</h3>
+    <h3 class="section-title">Passo a passo ${summary ? `<small>${summary} no total</small>` : ''}</h3>
     <div class="steps card">${rows}</div>
     ${w.video ? videoRow('Vídeo explicativo', 'Como fazer esse treino', w.video) : ''}
     <button class="link-btn" data-action="tab" data-tab="tips">💡 O que é Z1, Z3, Z4?</button>`;
+}
+
+/** "~38 min" ou, quando tem distância (prova), "5 km + 10 min". */
+function runSummary(w) {
+  const km = (w.steps || []).filter((s) => /km/.test(s.dur)).map((s) => s.dur);
+  const mins = runMinutes(w);
+  if (km.length) return [km.join(' + '), mins ? `${mins} min` : ''].filter(Boolean).join(' + ');
+  return mins ? `~${mins} min` : '';
 }
 
 function videoRow(title, sub, url) {
@@ -676,8 +705,12 @@ async function onClick(e) {
       break;
     case 'add-week': {
       const last = plan.maxWeek();
-      const copy = await confirmSheet(`Criar a semana ${last + 1} copiando os treinos da semana ${last}? (Cancelar cria em branco)`, 'Copiar');
-      const newN = plan.addWeek(copy ? last : null);
+      const choice = await chooseSheet(`Criar a semana ${last + 1}`, [
+        ['copy', `Copiar treinos da semana ${last}`],
+        ['blank', 'Começar em branco'],
+      ]);
+      if (!choice) break;
+      const newN = plan.addWeek(choice === 'copy' ? last : null);
       go({ name: 'week', n: newN, editing: true });
       break;
     }

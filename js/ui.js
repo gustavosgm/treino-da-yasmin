@@ -75,8 +75,20 @@ export function hearts(from, amount = 14) {
   }
 }
 
+/** Só deixa passar links http(s) (o campo de vídeo é editável). */
+export function safeUrl(url) {
+  try {
+    const u = new URL(String(url));
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Abre o vídeo do YouTube num modal, com link de fallback. */
-export function openVideo(url, title = 'Vídeo explicativo') {
+export function openVideo(rawUrl, title = 'Vídeo explicativo') {
+  const url = safeUrl(rawUrl);
+  if (!url) return toast('Esse link de vídeo não parece válido 🤔');
   const id = youtubeId(url);
   const modal = document.getElementById('modal');
   modal.innerHTML = `
@@ -121,6 +133,27 @@ export function confirmSheet(message, okLabel = 'Confirmar') {
       modal.onclick = null;
       closeModal();
       resolve(b?.dataset.confirm === '1');
+    };
+  });
+}
+
+/** Folha com várias opções; devolve a chave escolhida ou null (cancelar/fora). */
+export function chooseSheet(title, options) {
+  return new Promise((resolve) => {
+    const modal = document.getElementById('modal');
+    modal.innerHTML = `
+      <div class="sheet" role="dialog" aria-modal="true">
+        <p class="confirm-msg">${esc(title)}</p>
+        ${options.map(([k, label]) => `<button class="btn btn-soft btn-block" data-choose="${esc(k)}">${esc(label)}</button>`).join('')}
+        <button class="btn btn-block" data-choose="">Cancelar</button>
+      </div>`;
+    modal.hidden = false;
+    modal.onclick = (e) => {
+      const b = e.target.closest('[data-choose]');
+      if (!b && e.target !== modal) return;
+      modal.onclick = null;
+      closeModal();
+      resolve(b?.dataset.choose || null);
     };
   });
 }

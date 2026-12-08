@@ -2,7 +2,7 @@
 // Arquivos do app: rede primeiro, cache quando estiver sem internet.
 // Nuvem (Firestore) e YouTube: sempre direto na rede.
 
-const CACHE = 'meu-treino-v3';
+const CACHE = 'meu-treino-v4';
 const SHELL = [
   './',
   'index.html',

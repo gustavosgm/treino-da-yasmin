@@ -210,17 +210,21 @@ export function textToBlocks(text) {
     if (!line) continue;
     if (line.startsWith('#')) {
       const [name, video] = line.replace(/^#+\s*/, '').split('|').map((x) => x.trim());
-      blocks.push({ name: name || 'Bloco', items: [], ...(video ? { video } : {}) });
+      blocks.push({ name: name || 'Bloco', items: [], ...(isHttp(video) ? { video } : {}) });
       continue;
     }
     if (!blocks.length) blocks.push({ name: 'Exercícios', items: [] });
     const [name, detail = '', video = ''] = line.split('|').map((x) => x.trim());
-    blocks[blocks.length - 1].items.push({ name, detail, ...(video ? { video } : {}) });
+    blocks[blocks.length - 1].items.push({ name, detail, ...(isHttp(video) ? { video } : {}) });
   }
   return blocks;
 }
 
 // ---------- utilidades ----------
+
+function isHttp(s) {
+  return /^https?:\/\//i.test(s || '');
+}
 
 export function newId() {
   return 'c-' + Math.random().toString(36).slice(2, 10);
