@@ -1,8 +1,8 @@
 // Service worker: deixa o app abrir mesmo sem internet.
-// Arquivos do app: cache primeiro, atualiza em segundo plano.
+// Arquivos do app: rede primeiro, cache quando estiver sem internet.
 // Nuvem (Firestore) e YouTube: sempre direto na rede.
 
-const CACHE = 'meu-treino-v2';
+const CACHE = 'meu-treino-v3';
 const SHELL = [
   './',
   'index.html',
@@ -39,17 +39,23 @@ self.addEventListener('fetch', (e) => {
   const isFont = url.hostname.endsWith('fonts.googleapis.com') || url.hostname.endsWith('fonts.gstatic.com');
   if (!sameOrigin && !isFont) return;
 
-  // stale-while-revalidate
+  // Arquivos do app: rede primeiro (atualização chega na hora), cache se estiver offline.
+  // Fontes: cache primeiro (não mudam).
   e.respondWith(
     caches.open(CACHE).then(async (cache) => {
-      const cached = await cache.match(e.request, { ignoreSearch: true });
-      const network = fetch(e.request)
-        .then((res) => {
-          if (res.ok || res.type === 'opaque') cache.put(e.request, res.clone());
-          return res;
-        })
-        .catch(() => cached);
-      return cached || network;
+      if (isFont) {
+        const hit = await cache.match(e.request);
+        if (hit) return hit;
+      }
+      try {
+        const res = await fetch(e.request, { cache: 'no-cache' });
+        if (res.ok || res.type === 'opaque') cache.put(e.request, res.clone());
+        return res;
+      } catch (err) {
+        const hit = await cache.match(e.request, { ignoreSearch: true });
+        if (hit) return hit;
+        throw err;
+      }
     })
   );
 });

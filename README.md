@@ -19,7 +19,7 @@ js/crypto.js            AES-GCM (plano e progresso) e id da nuvem derivado da ch
 js/ui.js                helpers: escape, anel/barra de progresso, toast, corações, modal de vídeo
 js/config.js            projeto Firebase
 data/plan.enc           conteúdo do plano, criptografado
-sw.js                   offline (stale-while-revalidate do app; nuvem e YouTube vão direto pra rede)
+sw.js                   offline (rede primeiro, cache se offline; nuvem e YouTube vão direto pra rede)
 manifest.webmanifest    instalação na tela inicial
 icons/                  ícones (gerados por script, coração branco em degradê)
 tools/parse_pdf.py      extrai o plano do PDF original (rodar uma vez; o PDF NÃO vai pro repo)
