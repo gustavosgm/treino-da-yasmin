@@ -1,0 +1,17 @@
+rules_version = '2';
+// Só existe uma coleção: progresso/{id}. O id é derivado da chave secreta do link
+// (SHA-256, 40 hex) e o conteúdo já chega criptografado. Ninguém consegue listar,
+// apagar ou gravar fora desse formato.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /progresso/{id} {
+      allow get: if id.matches('^[0-9a-f]{40}$');
+      allow create, update: if id.matches('^[0-9a-f]{40}$')
+        && request.resource.data.keys().hasOnly(['data', 'updatedAt'])
+        && request.resource.data.data is string
+        && request.resource.data.data.size() < 800000
+        && request.resource.data.updatedAt is int;
+      allow list, delete: if false;
+    }
+  }
+}
